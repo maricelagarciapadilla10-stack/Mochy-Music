@@ -2019,7 +2019,11 @@ private fun CoverCanvasLayer(
     var canvasArtwork by remember(trackInfo.mediaId) { mutableStateOf<CanvasArtwork?>(null) }
     val canvasEnabled = rememberPreference(CanvasThumbnailAnimationKey, defaultValue = true).value && !alternateStyle
     val canvasWifiOnly by rememberPreference(CanvasWifiOnlyKey, defaultValue = true)
-    LaunchedEffect(trackInfo.mediaId, trackInfo.title, trackInfo.artist, canvasEnabled, canvasWifiOnly) {
+    // the person's own animated cover for this song's album, kept on the phone in a module's albumcovers folder: no internet needed, and it wins over any canvas a source finds
+    val ownCover = rememberOwnAlbumCover(trackInfo.album, trackInfo.title, enabled = canvasEnabled && !isDiscStyle)
+    LaunchedEffect(trackInfo.mediaId, trackInfo.title, trackInfo.artist, canvasEnabled, canvasWifiOnly, ownCover) {
+        // nothing to ask the sources for once the person's own cover is there
+        if (ownCover != null) return@LaunchedEffect
         val mediaId = trackInfo.mediaId
         val titleStr = trackInfo.title
         val artistStr = trackInfo.artist
@@ -2051,11 +2055,11 @@ private fun CoverCanvasLayer(
     }
 
     val mountedHolder = remember { booleanArrayOf(false) }
-    val mounted by remember(canvasArtwork, canvasEnabled, isDiscStyle) {
+    val mounted by remember(canvasArtwork, canvasEnabled, isDiscStyle, ownCover) {
         derivedStateOf {
             val p = progressProvider()
             val next = when {
-                isDiscStyle || !canvasEnabled || canvasArtwork?.preferredAnimationUrl == null -> false
+                isDiscStyle || !canvasEnabled || (ownCover == null && canvasArtwork?.preferredAnimationUrl == null) -> false
                 p >= CanvasMountAt -> true
                 p <= 0f -> false
                 else -> mountedHolder[0]
@@ -2073,24 +2077,34 @@ private fun CoverCanvasLayer(
         exit = fadeOut(tween(300)),
         modifier = Modifier.fillMaxSize()
     ) {
-        CanvasArtworkPlayer(
-            primaryUrl = canvasArtwork?.preferredAnimationUrl,
-            fallbackUrl = null,
+        if (ownCover != null) {
+            // a loop from the phone itself, drawn like the canvas: only once the player is open, and fading out with the sheet
+            OwnAlbumCoverPicture(
+                file = ownCover,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = sheetFade(progressProvider()) }
+            )
+        } else {
+            CanvasArtworkPlayer(
+                primaryUrl = canvasArtwork?.preferredAnimationUrl,
+                fallbackUrl = null,
 
-            isPlaying = playing,
-            onReadyChange = if (mirror == null && onLiveEnd == null && onShowingChange == null) null else { ready ->
-                mirror?.ready = ready
-                onShowingChange?.invoke(ready)
-                if (!ready) onLiveEnd?.invoke()
-            },
-            onFrameColors = onFrameColors,
-            onPlayingSize = { playingSide = it },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = sheetFade(progressProvider()) }
-                // recorded only once it has a frame, until then the mirror keeps the last song's
-                .then(if (mirror != null) Modifier.glassRoot(mirror.glass, isActive = { playing && mirror.ready }) else Modifier)
-        )
+                isPlaying = playing,
+                onReadyChange = if (mirror == null && onLiveEnd == null && onShowingChange == null) null else { ready ->
+                    mirror?.ready = ready
+                    onShowingChange?.invoke(ready)
+                    if (!ready) onLiveEnd?.invoke()
+                },
+                onFrameColors = onFrameColors,
+                onPlayingSize = { playingSide = it },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = sheetFade(progressProvider()) }
+                    // recorded only once it has a frame, until then the mirror keeps the last song's
+                    .then(if (mirror != null) Modifier.glassRoot(mirror.glass, isActive = { playing && mirror.ready }) else Modifier)
+            )
+        }
     }
 }
 
