@@ -162,6 +162,12 @@ internal class SkinContext(
     /** whether a block's "when" holds for the module's settings and the player as they are now */
     fun holds(condition: SkinCondition?): Boolean {
         condition ?: return true
+        // @album, @artist and @title look at the playing song: "@album=Nadie sabe" holds while the album's name contains those words
+        val songText = songTextFor(condition.key)
+        if (songText != null) {
+            val found = if (condition.value == null) songText.isNotBlank() else songText.contains(condition.value, ignoreCase = true)
+            return found != condition.negate
+        }
         val flag = if (condition.key.startsWith("@")) SkinFlag.of(condition.key) else null
         val value = if (flag != null) flagOn(flag).toString() else values[condition.key]?.trim()
         val matches = if (condition.value == null) {
@@ -170,6 +176,14 @@ internal class SkinContext(
             value.equals(condition.value, ignoreCase = true)
         }
         return matches != condition.negate
+    }
+
+    // the playing song's words for the @album, @artist and @title conditions; null for any other key
+    private fun songTextFor(key: String): String? = when (key.lowercase()) {
+        "@album" -> track.album
+        "@artist" -> track.artist
+        "@title" -> track.title
+        else -> null
     }
 
     // reading these only where a condition names them keeps play and pause from recomposing blocks that don't care
